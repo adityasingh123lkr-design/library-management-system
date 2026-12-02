@@ -1,122 +1,93 @@
-"""Unit tests for the Library Management System."""
+"""Unit tests for the Library Management System (Advanced Python Assignment 01)."""
 
-from datetime import datetime, timedelta
+from contextlib import redirect_stdout
+import io
 import unittest
 
-from library_system import (
-    AlreadyBorrowedError,
-    BookNotFoundError,
-    BookUnavailableError,
-    DuplicateEntryError,
-    Library,
-    LoanNotFoundError,
-    PatronNotFoundError,
-)
+from library_system import Book, Library, Patron
 
 
-class TestLibraryManagementSystem(unittest.TestCase):
+class TestLibraryAssignment(unittest.TestCase):
     def setUp(self) -> None:
-        self.library = Library("Test Library")
-        self.library.add_book("B1", "Clean Code", "Robert C. Martin", copies=2)
-        self.library.add_book("B2", "Refactoring", "Martin Fowler", copies=1)
-        self.library.register_patron("P1", "Alice", "alice@example.com")
-        self.library.register_patron("P2", "Bob", "bob@example.com")
+        self.library = Library()
+        with redirect_stdout(io.StringIO()):
+            self.library.add_book("Python Basics", "John Smith")
+            self.library.add_book("Data Structures", "Alice Brown")
+            self.library.register_patron("Rahul")
+            self.library.register_patron("Priya")
 
-    def test_add_book_and_duplicate_rejected(self) -> None:
-        book = self.library.get_book("B1")
-        self.assertEqual(book.title, "Clean Code")
-        self.assertEqual(book.total_copies, 2)
-        self.assertEqual(book.available_copies, 2)
-        self.assertTrue(book.is_available)
+    def test_initial_book_and_patron_state(self) -> None:
+        self.assertEqual(len(self.library.books), 2)
+        self.assertEqual(len(self.library.patrons), 2)
+        self.assertIsInstance(self.library.books[0], Book)
+        self.assertIsInstance(self.library.patrons[0], Patron)
+        self.assertTrue(self.library.books[0].available)
+        self.assertEqual(self.library.patrons[0].borrowed_books, [])
 
-        with self.assertRaises(DuplicateEntryError):
-            self.library.add_book("B1", "Duplicate", "Someone", copies=1)
+    def test_borrow_and_return_book(self) -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.library.borrow_book("Rahul", "Python Basics")
+        self.assertIn("Rahul borrowed 'Python Basics'.", buf.getvalue())
 
-    def test_add_book_copies(self) -> None:
-        book = self.library.add_book_copies("B2", 2)
-        self.assertEqual(book.total_copies, 3)
-        self.assertEqual(book.available_copies, 3)
+        book = self.library.books[0]
+        rahul = self.library.patrons[0]
+        self.assertFalse(book.available)
+        self.assertEqual(rahul.borrowed_books, [book])
 
-    def test_register_patron_and_duplicate_rejected(self) -> None:
-        patron = self.library.get_patron("P1")
-        self.assertEqual(patron.name, "Alice")
-        self.assertEqual(patron.active_loan_count, 0)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.library.return_book("Rahul", "Python Basics")
+        self.assertIn("Rahul returned 'Python Basics'.", buf.getvalue())
+        self.assertTrue(book.available)
+        self.assertEqual(rahul.borrowed_books, [])
 
-        with self.assertRaises(DuplicateEntryError):
-            self.library.register_patron("P1", "Alice Clone")
+    def test_borrow_unavailable_book_prints_message(self) -> None:
+        with redirect_stdout(io.StringIO()):
+            self.library.borrow_book("Rahul", "Python Basics")
 
-    def test_issue_and_return_updates_availability_and_records(self) -> None:
-        issue_time = datetime(2026, 1, 1, 10, 0)
-        record = self.library.issue_book("P1", "B1", loan_days=7, issued_at=issue_time)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.library.borrow_book("Priya", "Python Basics")
+        self.assertIn("Book is already borrowed.", buf.getvalue())
 
-        self.assertEqual(self.library.check_availability("B1"), 1)
-        self.assertEqual(self.library.get_book("B1").borrowed_copies, 1)
-        self.assertFalse(record.is_returned)
-        self.assertEqual(record.due_date, issue_time + timedelta(days=7))
-        self.assertTrue(self.library.get_patron("P1").has_borrowed("B1"))
+    def test_borrow_not_found_prints_message(self) -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.library.borrow_book("Unknown", "Python Basics")
+        self.assertIn("Patron or book not found.", buf.getvalue())
 
-        active_records = self.library.get_patron_records("P1", active_only=True)
-        self.assertEqual(len(active_records), 1)
-        self.assertEqual(active_records[0].record_id, record.record_id)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.library.borrow_book("Rahul", "Unknown Book")
+        self.assertIn("Patron or book not found.", buf.getvalue())
 
-        return_time = datetime(2026, 1, 5, 15, 30)
-        returned = self.library.return_book("P1", "B1", returned_at=return_time)
-        self.assertTrue(returned.is_returned)
-        self.assertEqual(returned.returned_at, return_time)
-        self.assertFalse(returned.is_overdue())
-        self.assertEqual(self.library.check_availability("B1"), 2)
-        self.assertFalse(self.library.get_patron("P1").has_borrowed("B1"))
-        self.assertEqual(self.library.get_patron_records("P1", active_only=True), [])
-        self.assertEqual(len(self.library.get_patron_records("P1", active_only=False)), 1)
+    def test_return_book_error_messages(self) -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.library.return_book("Rahul", "Python Basics")
+        self.assertIn("Book not borrowed by this patron.", buf.getvalue())
 
-    def test_patron_can_reborrow_after_returning(self) -> None:
-        self.library.issue_book("P1", "B2")
-        self.library.return_book("P1", "B2")
-        second_record = self.library.issue_book("P1", "B2")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.library.return_book("Unknown", "Python Basics")
+        self.assertIn("Patron not found.", buf.getvalue())
 
-        self.assertFalse(second_record.is_returned)
-        self.assertEqual(len(self.library.get_patron_records("P1")), 2)
-        self.assertEqual(len(self.library.get_patron_records("P1", active_only=True)), 1)
+    def test_display_methods(self) -> None:
+        with redirect_stdout(io.StringIO()):
+            self.library.borrow_book("Rahul", "Python Basics")
 
-    def test_issue_unavailable_book_raises(self) -> None:
-        self.library.issue_book("P1", "B2")
-        self.assertEqual(self.library.check_availability("B2"), 0)
-        self.assertNotIn(self.library.get_book("B2"), self.library.list_available_books())
-
-        with self.assertRaises(BookUnavailableError):
-            self.library.issue_book("P2", "B2")
-
-    def test_issue_same_book_twice_to_same_patron_raises(self) -> None:
-        self.library.issue_book("P1", "B1")
-        with self.assertRaises(AlreadyBorrowedError):
-            self.library.issue_book("P1", "B1")
-
-    def test_return_without_active_loan_raises(self) -> None:
-        with self.assertRaises(LoanNotFoundError):
-            self.library.return_book("P1", "B1")
-
-    def test_unknown_book_or_patron_raises(self) -> None:
-        with self.assertRaises(PatronNotFoundError):
-            self.library.issue_book("P999", "B1")
-        with self.assertRaises(BookNotFoundError):
-            self.library.issue_book("P1", "B999")
-
-    def test_overdue_detection_and_search(self) -> None:
-        issue_time = datetime(2026, 1, 1, 9, 0)
-        record = self.library.issue_book("P1", "B1", loan_days=5, issued_at=issue_time)
-        self.assertFalse(record.is_overdue(as_of=datetime(2026, 1, 6, 9, 0)))
-        self.assertTrue(record.is_overdue(as_of=datetime(2026, 1, 6, 9, 1)))
-
-        matches = self.library.search_books("fowler")
-        self.assertEqual([b.book_id for b in matches], ["B2"])
-
-    def test_validation_errors(self) -> None:
-        with self.assertRaises(ValueError):
-            self.library.add_book("", "No ID", "Author")
-        with self.assertRaises(ValueError):
-            self.library.add_book("B3", "Zero Copies", "Author", copies=0)
-        with self.assertRaises(ValueError):
-            self.library.register_patron("P3", "   ")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.library.show_books()
+            self.library.show_patrons()
+        output = buf.getvalue()
+        self.assertIn("Title: Python Basics, Author: John Smith, Status: Borrowed", output)
+        self.assertIn("Title: Data Structures, Author: Alice Brown, Status: Available", output)
+        self.assertIn("Patron: Rahul", output)
+        self.assertIn("- Python Basics", output)
+        self.assertIn("Patron: Priya", output)
+        self.assertIn("No books borrowed.", output)
 
 
 if __name__ == "__main__":
